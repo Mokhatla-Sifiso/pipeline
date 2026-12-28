@@ -15,6 +15,7 @@ No licence is granted. All rights are reserved. The files are public so that pro
 | `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file` |
 | `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | the same |
 | `packages.yml` | known faults in the shipped packages and in container and other settings; npm only | the same |
+| `live-site.yml` | reads the live site after a deployment; reads only, sends nothing | `settings-file`, `node-version-file`, `status-context` |
 
 Call a fixed commit, never a branch or tag.
 The commit must be on `main` of this repository:
@@ -28,6 +29,21 @@ For the title to be read again after an edit, the `pull_request` types must incl
 `browser.yml` and `page-speed.yml` take the build of `quality.yml` in the same run: give that job
 `keep-build: true` and name it under `needs`. Tests, pages, limits and the test server stay in the
 project.
+
+`live-site.yml` is called from `status` and `workflow_dispatch`. Its settings file, with made-up
+values, where `gateAction` and `earlyFont` may be `null`:
+
+```json
+{
+  "site": "https://www.example.com",
+  "versionPath": "/version",
+  "gateAction": "/api/enter",
+  "earlyFont": "body-latin",
+  "pages": [{ "path": "/", "gated": true }]
+}
+```
+
+The version address answers `{ "status": "ok", "commit": "<sha>" }`.
 
 ```yaml
 on: pull_request

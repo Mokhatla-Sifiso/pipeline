@@ -1,0 +1,68 @@
+name: Live site
+
+on:
+  workflow_call:
+    inputs:
+      settings-file:
+        description: JSON file of the project, from the root of the repository
+        type: string
+        default: ".github/live-site.json"
+      node-version-file:
+        type: string
+        default: ".nvmrc"
+      status-context:
+        description: Name of the status that the host sets on a commit
+        type: string
+        default: "Vercel"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Read the live site
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.context == inputs.status-context && github.event.state == 'success' &&
+      github.event.sender.id == 35613825 && github.event.sha == github.sha))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse to run without the commit of the shared scripts
+        env:
+          SHARED_REPOSITORY: ${{ job.workflow_repository }}
+          SHARED_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "${SHARED_REPOSITORY}" ] || ! [[ "${SHARED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "GitHub names no commit for the shared scripts. Nothing is guessed."
+            exit 1
+          fi
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: code
+          persist-credentials: false
+
+      - name: Check out the shared scripts at the commit of this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: code/${{ inputs.node-version-file }}
+          package-manager-cache: false
+
+      - name: Read the live site
+        working-directory: code
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+          SETTINGS_FILE: ${{ inputs.settings-file }}
+        run: node "${GITHUB_WORKSPACE}/shared/scripts/smoke.mjs"
