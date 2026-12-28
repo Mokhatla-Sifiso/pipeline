@@ -17,6 +17,7 @@ No licence is granted. All rights are reserved. The files are public so that pro
 | `packages.yml` | known faults in the shipped packages and in container and other settings; npm only | the same |
 | `live-site.yml` | reads the live site after a deployment; reads only, sends nothing | `settings-file`, `node-version-file`, `status-context` |
 | `release.yml` | keeps the release pull request, on a push to `main` | none |
+| `database.yml` | tries the migrations on a fresh PostgreSQL 17 | as `quality.yml`, without `keep-build`; `without-lines` |
 
 Call a fixed commit, never a branch or tag.
 The commit must be on `main` of this repository:
@@ -50,9 +51,10 @@ The version address answers `{ "status": "ok", "commit": "<sha>" }`.
 `pull-requests: write`, and nothing else. The project holds `release-please-config.json` and
 `.release-please-manifest.json`, and allows Actions to open pull requests.
 
-`scripts/migration-check.mjs` tries each Prisma migration and its way back on made-up rows. It needs
+`scripts/migration-check.mjs` tries each Prisma migration and its way back on made-up rows. `database.yml` runs it. It needs
 `prisma/migrations` (first `0_init` with `BASELINE.md`), a `down.sql` for each later one, rows in
-`prisma/made-up-data`, and a Prisma setting that reads `DIRECT_URL`.
+`prisma/made-up-data`, and a Prisma setting that reads `DIRECT_URL`. The project's own packages
+include `prisma`, `postgres` and `@electric-sql/pglite`.
 
 ```yaml
 on: pull_request

@@ -1,0 +1,105 @@
+name: Database
+
+on:
+  workflow_call:
+    inputs:
+      package-manager:
+        description: npm or pnpm
+        type: string
+        default: npm
+      folder:
+        type: string
+        default: "."
+      node-version-file:
+        description: Path from the root of the repository
+        type: string
+        default: ".nvmrc"
+      without-lines:
+        description: Older migrations, by folder name, that may stand without the three lines
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  migration-check:
+    name: Migration check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: code/${{ inputs.folder }}
+    env:
+      PACKAGE_MANAGER: ${{ inputs.package-manager }}
+    services:
+      postgres:
+        image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - name: Refuse to run without the commit of the shared scripts
+        env:
+          SHARED_REPOSITORY: ${{ job.workflow_repository }}
+          SHARED_SHA: ${{ job.workflow_sha }}
+        working-directory: .
+        run: |
+          if [ -z "${SHARED_REPOSITORY}" ] || ! [[ "${SHARED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "GitHub names no commit for the shared scripts. Nothing is guessed."
+            exit 1
+          fi
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: code
+          persist-credentials: false
+
+      - name: Refuse a package manager that is not known
+        run: |
+          if [ "${PACKAGE_MANAGER}" != "npm" ] && [ "${PACKAGE_MANAGER}" != "pnpm" ]; then
+            echo "The package manager must be npm or pnpm."
+            exit 1
+          fi
+
+      - name: Set up pnpm
+        if: inputs.package-manager == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: code/${{ inputs.folder }}/package.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: code/${{ inputs.node-version-file }}
+          cache: ${{ inputs.package-manager }}
+          cache-dependency-path: code/${{ inputs.folder }}/${{ inputs.package-manager == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+
+      - name: Install dependencies
+        run: |
+          if [ "${PACKAGE_MANAGER}" = "pnpm" ]; then pnpm install --frozen-lockfile; else npm ci; fi
+
+      - name: Check out the shared scripts at the commit of this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+
+      - name: Check the migrations on a full PostgreSQL
+        env:
+          WITHOUT_THE_LINES: ${{ inputs.without-lines }}
+        run: |
+          # The script finds its packages from where it stands, so it is run from node_modules.
+          mkdir node_modules/.shared-check
+          cp "${GITHUB_WORKSPACE}/shared/scripts/migration-check.mjs" node_modules/.shared-check/
+          node node_modules/.shared-check/migration-check.mjs --server 127.0.0.1:5432
