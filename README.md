@@ -14,7 +14,7 @@ No licence is granted. All rights are reserved. The files are public so that pro
 | `code-scan.yml` | reads the code with fixed rules | none |
 | `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file` |
 | `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | the same |
-| `packages.yml` | known faults in the shipped packages and in container and other settings; npm only | the same |
+| `packages.yml` | known faults in the shipped packages and in container and other settings | the same |
 | `live-site.yml` | reads the live site after a deployment; reads only, sends nothing | `settings-file`, `node-version-file`, `status-context` |
 | `release.yml` | keeps the release pull request, on a push to `main` | none |
 | `database.yml` | tries the migrations on a fresh PostgreSQL 17 | as `quality.yml`, without `keep-build`; `without-lines` |
@@ -55,6 +55,9 @@ The version address answers `{ "status": "ok", "commit": "<sha>" }`.
 `prisma/migrations` (first `0_init` with `BASELINE.md`), a `down.sql` for each later one, rows in
 `prisma/made-up-data`, and a Prisma setting that reads `DIRECT_URL`. The project's own packages
 include `prisma`, `postgres` and `@electric-sql/pglite`.
+
+`packages.yml` reads npm's lock file, or pnpm's of version 9. With pnpm every high or critical fault
+fails, in development packages too.
 
 ```yaml
 on: pull_request

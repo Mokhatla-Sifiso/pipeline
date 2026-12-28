@@ -29,12 +29,12 @@ jobs:
     env:
       IMAGE: "ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36" # 0.77.0
     steps:
-      - name: Refuse a package manager that this audit cannot read
+      - name: Refuse a package manager that is not known
         env:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
         run: |
-          if [ "${PACKAGE_MANAGER}" != "npm" ]; then
-            echo "This audit reads the lock file of npm only, so it cannot check a project of another package manager."
+          if [ "${PACKAGE_MANAGER}" != "npm" ] && [ "${PACKAGE_MANAGER}" != "pnpm" ]; then
+            echo "The package manager must be npm or pnpm."
             exit 1
           fi
 
@@ -69,6 +69,7 @@ jobs:
           package-manager-cache: false
 
       - name: Audit the production packages
+        if: inputs.package-manager == 'npm'
         working-directory: code/${{ inputs.folder }}
         run: node "${GITHUB_WORKSPACE}/shared/scripts/production-audit.mjs" --keep "${RUNNER_TEMP}/shipped"
 
@@ -100,6 +101,7 @@ jobs:
           fi
 
       - name: Prove that known faults are found, then scan
+        if: inputs.package-manager == 'npm'
         run: |
           work="${RUNNER_TEMP}/package-scan"
           mkdir -p "${work}/proof" "${work}/settings"
@@ -163,6 +165,114 @@ jobs:
             "${work}/packages.json" "${work}/repository.json"
           if ! jq -es '[.[].Results[]? | .Vulnerabilities[]?, (.Misconfigurations[]? | select(.Status == "FAIL"))] == []' \
             "${work}/packages.json" "${work}/repository.json" > /dev/null; then
+            echo "A high or critical fault was found."
+            exit 1
+          fi
+          echo "Nothing high or critical found."
+
+      # Every high or critical fault fails here, in a development package too: the tool's mark
+      # for those excuses nothing.
+      - name: Prove that known faults are found, then scan a pnpm project
+        if: inputs.package-manager == 'pnpm'
+        env:
+          FOLDER: ${{ inputs.folder }}
+        run: |
+          work="${RUNNER_TEMP}/package-scan"
+          mkdir -p "${work}/proof" "${work}/settings"
+          printf '%s\n' "lockfileVersion: '9.0'" 'importers:' '  .:' \
+            '    packageManagerDependencies: {minimist: {specifier: 0.0.8, version: 0.0.8}}' \
+            'packages:' '  minimist@0.0.8: {resolution: {integrity: sha512-proof}}' \
+            'snapshots:' '  minimist@0.0.8: {}' '---' \
+            "lockfileVersion: '9.0'" 'importers:' '  .:' '    dependencies:' \
+            '      minimist: {specifier: 0.0.8, version: 0.0.8}' \
+            '      other-name: {specifier: "npm:json-schema@0.2.3", version: json-schema@0.2.3}' \
+            '    optionalDependencies:' '      lodash: {specifier: 4.17.4, version: 4.17.4}' \
+            'packages:' '  json-schema@0.2.3: {resolution: {integrity: sha512-proof}}' \
+            '  lodash@4.17.4: {resolution: {integrity: sha512-proof}}' \
+            '  minimist@0.0.8: {resolution: {integrity: sha512-proof}}' \
+            'snapshots:' '  json-schema@0.2.3: {}' '  lodash@4.17.4: {optional: true}' '  minimist@0.0.8: {}' \
+            > "${work}/proof/pnpm-lock.yaml"
+          printf 'FROM alpine:3.22\nUSER root\n' > "${work}/settings/Dockerfile"
+
+          scan() {
+            local label="$1" folder="$2" report="$3" code=0
+            shift 3
+            docker run --rm --pull never --network none --volume "${folder}:/src:ro" \
+              --volume "${RUNNER_TEMP}/trivy-cache:/cache" "${IMAGE}" \
+              fs --cache-dir /cache "$@" --severity HIGH,CRITICAL --skip-db-update \
+              --skip-java-db-update --skip-check-update --offline-scan --disable-telemetry \
+              --skip-version-check --config "" --ignorefile "" --format json /src \
+              > "${report}" 2> "${work}/messages.txt" || code=$?
+            if [ "${code}" -ne 0 ] || ! jq -es 'length == 1 and .[0].SchemaVersion == 2' "${report}" > /dev/null 2>&1; then
+              sed 's/::/??/g; s/##\[/??/g' "${work}/messages.txt"
+              echo "${label}: the tool gave no complete report and answered ${code}."
+              exit 1
+            fi
+          }
+
+          # A lock file can hold more than one document. Each is scanned by itself, and each
+          # package and version in it must be in the report of the tool.
+          scan_lock() {
+            local label="$1" lock="$2" name="$3" documents at part
+            documents="$(yq eval-all '[.] | length' "${lock}")"
+            if ! [[ "${documents}" =~ ^[1-9][0-9]?$ ]]; then
+              echo "${label}: the lock file cannot be read."
+              exit 1
+            fi
+            for ((at = 0; at < documents; at++)); do
+              part="${work}/${name}-${at}"
+              mkdir -p "${part}"
+              # The tool skips a document that it knows by these two keys, so they are taken out.
+              yq "select(document_index == ${at}) | del(.importers[].configDependencies, .importers[].packageManagerDependencies)" \
+                "${lock}" > "${part}/pnpm-lock.yaml"
+              if ! yq -o=json "${part}/pnpm-lock.yaml" | jq -e 'if .lockfileVersion != "9.0" then false else
+                  [(.packages // {} | keys[]), (.snapshots // {} | keys[] | sub("\\(.*$"; ""))] | unique
+                  | if length > 0 and all(test("^@?[^@]+@[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?$"))
+                    then . else false end
+                end' > "${part}.list"; then
+                echo "${label}: only lock file version 9 is read, and every package in it needs a version."
+                exit 1
+              fi
+              scan "${label}" "${part}" "${part}.json" --scanners vuln --include-dev-deps --list-all-pkgs
+              if ! jq -e --slurpfile kept "${part}.list" '
+                [.Results[]? | select(.Target == "pnpm-lock.yaml") | .Packages[]? | "\(.Name)@\(.Version)"] as $read
+                | $kept[0] - $read == []' "${part}.json" > /dev/null; then
+                echo "${label}: the report does not hold every package of the lock file."
+                exit 1
+              fi
+            done
+          }
+
+          scan_lock "Proof" "${work}/proof/pnpm-lock.yaml" proof-part
+          scan "Proof of settings" "${work}/settings" "${work}/proof-settings.json" --scanners misconfig
+          found() {
+            jq -es --arg one "$1" 'any(.[].Results[]?.Vulnerabilities[]?;
+              "\(.PkgName) \(.InstalledVersion) \(.VulnerabilityID)" == $one)' "$2" > /dev/null
+          }
+          first="${work}/proof-part-0.json" second="${work}/proof-part-1.json"
+          if ! found "minimist 0.0.8 CVE-2021-44906" "${first}" ||
+            ! found "minimist 0.0.8 CVE-2021-44906" "${second}" ||
+            ! found "lodash 4.17.4 CVE-2019-10744" "${second}" ||
+            ! found "json-schema 0.2.3 CVE-2021-3918" "${second}" ||
+            ! jq -e 'any(.Results[]?.Misconfigurations[]?; .ID == "DS-0002" or .ID == "DS002")' \
+              "${work}/proof-settings.json" > /dev/null; then
+            echo "Proof failed: a known fault was not found."
+            exit 1
+          fi
+          echo "Proof passed: the known faults are found, in both documents, direct, optional and renamed."
+
+          if [ ! -f "${GITHUB_WORKSPACE}/code/${FOLDER}/pnpm-lock.yaml" ]; then
+            echo "There is no pnpm-lock.yaml in the folder, so nothing was checked."
+            exit 1
+          fi
+          scan_lock "The packages" "${GITHUB_WORKSPACE}/code/${FOLDER}/pnpm-lock.yaml" project-part
+          scan "The settings" "${GITHUB_WORKSPACE}/code" "${work}/repository.json" --scanners misconfig
+          jq -r '.Results[]? | (.Target | @json) as $file
+            | (.Vulnerabilities[]? | "Found: \(.Severity) \(.PkgName | @json) \(.InstalledVersion | @json) \(.VulnerabilityID | @json), fixed in \(.FixedVersion // "no version" | @json)"),
+              (.Misconfigurations[]? | select(.Status == "FAIL") | "Found: \(.Severity) \(.ID | @json) in \($file)")' \
+            "${work}"/project-part-*.json "${work}/repository.json"
+          if ! jq -es '[.[].Results[]? | .Vulnerabilities[]?, (.Misconfigurations[]? | select(.Status == "FAIL"))] == []' \
+            "${work}"/project-part-*.json "${work}/repository.json" > /dev/null; then
             echo "A high or critical fault was found."
             exit 1
           fi
