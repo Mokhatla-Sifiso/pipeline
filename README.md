@@ -16,6 +16,7 @@ No licence is granted. All rights are reserved. The files are public so that pro
 | `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | the same |
 | `packages.yml` | known faults in the shipped packages and in container and other settings; npm only | the same |
 | `live-site.yml` | reads the live site after a deployment; reads only, sends nothing | `settings-file`, `node-version-file`, `status-context` |
+| `release.yml` | keeps the release pull request, on a push to `main` | none |
 
 Call a fixed commit, never a branch or tag.
 The commit must be on `main` of this repository:
@@ -44,6 +45,10 @@ values, where `gateAction` and `earlyFont` may be `null`:
 ```
 
 The version address answers `{ "status": "ok", "commit": "<sha>" }`.
+
+`release.yml` alone writes. The job that calls it must give `contents: write` and
+`pull-requests: write`, and nothing else. The project holds `release-please-config.json` and
+`.release-please-manifest.json`, and allows Actions to open pull requests.
 
 ```yaml
 on: pull_request
