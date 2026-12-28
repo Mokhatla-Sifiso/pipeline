@@ -27,12 +27,22 @@ test("after-build takes the name of one script only", () => {
   }
 });
 
-test("time-limit is a whole number of minutes from 1 to 20", () => {
-  const script = block("page-speed.yml", "Refuse a time limit that is not allowed");
-  for (const limit of ["1", "10", "20"]) assert.equal(answers(script, { TIME_LIMIT: limit }), 0, limit);
-  for (const limit of ["", "0", "21", "100", "1.5", "-5"]) {
-    assert.equal(answers(script, { TIME_LIMIT: limit }), 1, limit);
-  }
+for (const workflow of ["page-speed.yml", "browser.yml"]) {
+  test(`${workflow}: time-limit is a whole number of minutes from 1 to 20`, () => {
+    const script = block(workflow, "Refuse a time limit that is not allowed");
+    for (const limit of ["1", "10", "15", "20"]) {
+      assert.equal(answers(script, { TIME_LIMIT: limit }), 0, limit);
+    }
+    for (const limit of ["", "0", "21", "100", "1.5", "-5"]) {
+      assert.equal(answers(script, { TIME_LIMIT: limit }), 1, limit);
+    }
+  });
+}
+
+test("a browser report is kept only in a private repository", () => {
+  const workflow = readFileSync(".github/workflows/browser.yml", "utf8");
+  const condition = "if: ${{ failure() && inputs.keep-report && github.event.repository.private }}";
+  assert.ok(workflow.includes(`      - name: Keep the report of a failed test\n        ${condition}\n`));
 });
 
 test("without coverage the log says so and test:ci runs", () => {
@@ -41,5 +51,5 @@ test("without coverage the log says so and test:ci runs", () => {
     env: { ...process.env, PACKAGE_MANAGER: "echo" },
     encoding: "utf8",
   });
-  assert.equal(run.stdout, "coverage: false. Coverage is NOT checked in this run.\nrun test:ci\n");
+  assert.equal(run.stdout, "::warning title=No coverage gate::coverage: false. Coverage is NOT checked in this run.\nrun test:ci\n");
 });

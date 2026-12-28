@@ -97,7 +97,7 @@ jobs:
       - name: Test (NO coverage gate, the project says coverage is false)
         if: ${{ !inputs.coverage }}
         run: |
-          echo "coverage: false. Coverage is NOT checked in this run."
+          echo "::warning title=No coverage gate::coverage: false. Coverage is NOT checked in this run."
           "${PACKAGE_MANAGER}" run test:ci
 
       - name: Build

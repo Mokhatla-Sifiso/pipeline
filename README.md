@@ -12,7 +12,7 @@ No licence is granted. All rights are reserved. The files are public so that pro
 | `change-form.yml` | form of the title, at most 400 changed lines | `node-version-file`, `lock-file` |
 | `secrets.yml` | looks for secrets in the commits of the change | none |
 | `code-scan.yml` | reads the code with fixed rules | none |
-| `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file`, `keep-report` |
+| `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file`, `keep-report`, `time-limit` |
 | `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | `package-manager`, `folder`, `node-version-file`, `time-limit` |
 | `packages.yml` | known faults in the shipped packages and in container and other settings | `package-manager`, `folder`, `node-version-file` |
 | `live-site.yml` | reads the live site after a deployment; reads only, sends nothing | `settings-file`, `node-version-file`, `status-context` |
@@ -34,11 +34,12 @@ project.
 
 `after-build` names one more script of `package.json`, run after the build. `coverage: false` says
 that the project has no coverage gate: `test:ci` runs in place of `test:coverage`, and the log says
-so. `time-limit` is in minutes, 10 unless named, 20 at most.
+so. Only with a written exception that names the reason and an end date. `time-limit` is in
+minutes, 20 at most: unless named, 10 for page speed and 15 for the browser tests.
 
 `keep-report: true` keeps the folder `playwright-report` for seven days when a browser test fails.
 Its traces and screenshots can hold whatever the test sent or saw: cookies, headers, page text,
-typed values and the test's own code. In a public repository others can download it. Turn it on
+typed values and the test's own code. In a public repository nothing is kept. Turn it on
 only where the tests use made-up data and no real sign-in.
 
 `live-site.yml` is called from `status` and `workflow_dispatch`. Its settings file, with made-up
