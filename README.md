@@ -14,6 +14,7 @@ No licence is granted. All rights are reserved. The files are public so that pro
 | `code-scan.yml` | reads the code with fixed rules | none |
 | `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file` |
 | `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | the same |
+| `packages.yml` | known faults in the shipped packages and in container and other settings; npm only | the same |
 
 Call a fixed commit, never a branch or tag.
 The commit must be on `main` of this repository:
