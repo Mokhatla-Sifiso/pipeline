@@ -23,7 +23,7 @@ before(async () => {
   server = createServer((request, response) => {
     const headers = Object.fromEntries(NAMES.split(" ").map((name) => [name, "x"]));
     headers.Link = "</f/body.ab.woff2>; rel=preload; as=font";
-    response.writeHead(200, headers);
+    response.writeHead(request.url === "/gone" ? 404 : 200, headers);
     if (request.url === "/version") response.end(JSON.stringify({ status: "ok", commit: COMMIT }));
     else response.end(request.url === "/" ? '<form action="/api/enter">' : "open");
   });
@@ -60,6 +60,30 @@ test("a site without a gate and an early font is read", async () => {
   assert.match(said, /6 of 6 checks passed/);
 });
 
+test("words on a page and a missing page are read", async () => {
+  const pages = [{ path: "/open", gated: false, words: ["open", "pe"] }];
+  const settings = { ...GOOD, earlyFont: null, pages, missingPath: "/gone" };
+  const { status, said } = await run(settings);
+  assert.equal(status, 0);
+  assert.match(said, /OK \S+\/open the words "open"/);
+  assert.match(said, /OK \S+\/gone status 404, answered 404/);
+  assert.match(said, /9 of 9 checks passed/);
+});
+
+test("words that are not on the page fail", async () => {
+  const pages = [{ path: "/open", gated: false, words: ["open", "shut"] }];
+  const { status, said } = await run({ ...GOOD, earlyFont: null, pages });
+  assert.equal(status, 1);
+  assert.match(said, /FAILED \S+\/open the words "shut"/);
+});
+
+test("a missing page that answers fails", async () => {
+  const { status, said } = await run({ ...GOOD, missingPath: "/open" });
+  assert.equal(status, 1);
+  assert.match(said, /FAILED \S+\/open status 404, answered 200/);
+});
+
+const worded = (words) => ({ pages: [{ path: "/", gated: true, words }] });
 const REFUSED = [
   ["not JSON", "{", /missing or is not JSON/],
   ["site with a path", { site: "https://www.example.com/a" }, /site must be/],
@@ -71,6 +95,14 @@ const REFUSED = [
   ["page without gated", { pages: [{ path: "/" }] }, /pages must list/],
   ["page path", { pages: [{ path: "open", gated: false }] }, /pages must list/],
   ["gated page without a gate", { gateAction: null }, /a page is gated/],
+  ["words not a list", worded("open"), /words must list/],
+  ["no words", worded([]), /words must list/],
+  ["too many words", worded(Array(21).fill("a")), /words must list/],
+  ["empty word", worded([" "]), /words must list/],
+  ["long word", worded(["a".repeat(201)]), /words must list/],
+  ["word of two lines", worded(["a\nb"]), /words must list/],
+  ["word that is no text", worded([1]), /words must list/],
+  ["missing path", { missingPath: "gone" }, /missingPath must be/],
 ];
 
 for (const [name, change, reason] of REFUSED) {

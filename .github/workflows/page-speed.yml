@@ -14,6 +14,10 @@ on:
         description: Path from the root of the repository
         type: string
         default: ".nvmrc"
+      time-limit:
+        description: Minutes the job may take, a whole number from 1 to 20
+        type: number
+        default: 10
 
 permissions:
   contents: read
@@ -22,7 +26,7 @@ jobs:
   page-speed:
     name: Page speed
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.time-limit }}
     defaults:
       run:
         shell: bash
@@ -39,6 +43,15 @@ jobs:
         run: |
           if [ "${PACKAGE_MANAGER}" != "npm" ] && [ "${PACKAGE_MANAGER}" != "pnpm" ]; then
             echo "The package manager must be npm or pnpm."
+            exit 1
+          fi
+
+      - name: Refuse a time limit that is not allowed
+        env:
+          TIME_LIMIT: ${{ inputs.time-limit }}
+        run: |
+          if ! [[ "${TIME_LIMIT}" =~ ^([1-9]|1[0-9]|20)$ ]]; then
+            echo "time-limit must be a whole number of minutes from 1 to 20."
             exit 1
           fi
 
