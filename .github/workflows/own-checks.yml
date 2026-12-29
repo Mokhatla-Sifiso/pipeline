@@ -1,0 +1,14 @@
+name: Own checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    uses: ./.github/workflows/secrets.yml
+  code-scan:
+    uses: ./.github/workflows/code-scan.yml
