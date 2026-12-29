@@ -50,6 +50,10 @@ The version address answers `{ "status": "ok", "commit": "<sha>" }`.
 `pull-requests: write`, and nothing else. The project holds `release-please-config.json` and
 `.release-please-manifest.json`, and allows Actions to open pull requests.
 
+`scripts/migration-check.mjs` tries each Prisma migration and its way back on made-up rows. It needs
+`prisma/migrations` (first `0_init` with `BASELINE.md`), a `down.sql` for each later one, rows in
+`prisma/made-up-data`, and a Prisma setting that reads `DIRECT_URL`.
+
 ```yaml
 on: pull_request
 permissions:
