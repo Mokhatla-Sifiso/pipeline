@@ -19,6 +19,8 @@ const WAIT_MS = 30_000;
 
 const PATH = /^\/(?!\/)[\w./-]*$/;
 const FONT = /^[\w-]+$/;
+const WORDS = /^[^\p{Cc}\u2028\u2029]{1,200}$/u;
+const MOST_WORDS = 20;
 
 function refuse(reason) {
   console.error(`Refused to start: ${reason}`);
@@ -32,7 +34,7 @@ function readSettings(file) {
   } catch {
     refuse("the settings file is missing or is not JSON.");
   }
-  const { site, versionPath, pages, gateAction, earlyFont } = found ?? {};
+  const { site, versionPath, pages, gateAction, earlyFont, missingPath = null } = found ?? {};
   const isPath = (value) => typeof value === "string" && PATH.test(value);
   if (!/^https:\/\/[a-z0-9.-]+$/.test(site)) refuse("site must be an https:// address with no path.");
   if (!isPath(versionPath)) refuse("versionPath must be a path that starts with one /.");
@@ -45,7 +47,16 @@ function readSettings(file) {
   if (gateAction === null && pages.some((page) => page.gated)) {
     refuse("a page is gated and gateAction is null.");
   }
-  return { site, versionPath, pages, gateAction, earlyFont };
+  const word = (value) => typeof value === "string" && value.trim() !== "" && WORDS.test(value);
+  const listed = (words) =>
+    Array.isArray(words) && words.length > 0 && words.length <= MOST_WORDS && words.every(word);
+  if (!pages.every(({ words }) => words === undefined || listed(words))) {
+    refuse("words must list 1 to 20 texts, each of 1 to 200 characters on one line.");
+  }
+  if (missingPath !== null && !isPath(missingPath)) {
+    refuse("missingPath must be a path that starts with one /, or null.");
+  }
+  return { site, versionPath, pages, gateAction, earlyFont, missingPath };
 }
 
 const {
@@ -54,6 +65,7 @@ const {
   pages: PAGES,
   gateAction: GATE,
   earlyFont: EARLY_FONT,
+  missingPath: MISSING,
 } = readSettings(process.env.SETTINGS_FILE ?? "");
 const expected = process.env.EXPECTED_COMMIT ?? "";
 const args = process.argv.slice(2);
@@ -143,7 +155,7 @@ if (!answer.failed) {
   report(false, VERSION, "cannot be reached");
 }
 
-for (const { path, gated } of PAGES) {
+for (const { path, gated, words = [] } of PAGES) {
   const page = await read(path);
   if (page.failed) {
     report(false, path, "cannot be reached");
@@ -159,10 +171,17 @@ for (const { path, gated } of PAGES) {
   report(gate === gated, path, gated ? "the gate is shown" : "the gate is not shown");
   report(Boolean(page.headers.get("Content-Security-Policy")), path, "the content policy");
   securityHeaders(path, page.headers);
+  for (const text of words) report(page.body.includes(text), path, `the words "${text}"`);
   if (EARLY_FONT !== null) {
     const wanted = `one early request for the font ${EARLY_FONT}, found ${fonts.length}${other}`;
     report(fonts.length === 1 && right, path, wanted);
   }
+}
+
+if (MISSING !== null) {
+  const gone = await read(MISSING);
+  if (gone.failed) report(false, MISSING, "cannot be reached");
+  else report(gone.status === 404, MISSING, `status 404, answered ${gone.status}`);
 }
 
 console.log(`${checks - failed} of ${checks} checks passed.`);

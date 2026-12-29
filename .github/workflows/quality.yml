@@ -18,6 +18,14 @@ on:
         description: Keep the .next folder for later jobs, as the artifact next-build
         type: boolean
         default: false
+      after-build:
+        description: Name of one more package.json script to run after the build
+        type: string
+        default: ""
+      coverage:
+        description: "false says the project has no coverage gate; test:ci runs in its place"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -33,6 +41,7 @@ jobs:
         working-directory: ${{ inputs.folder }}
     env:
       PACKAGE_MANAGER: ${{ inputs.package-manager }}
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,6 +52,15 @@ jobs:
         run: |
           if [ "${PACKAGE_MANAGER}" != "npm" ] && [ "${PACKAGE_MANAGER}" != "pnpm" ]; then
             echo "The package manager must be npm or pnpm."
+            exit 1
+          fi
+
+      - name: Refuse a script name of the wrong form
+        env:
+          AFTER_BUILD: ${{ inputs.after-build }}
+        run: |
+          if [ -n "${AFTER_BUILD}" ] && ! [[ "${AFTER_BUILD}" =~ ^[A-Za-z0-9][A-Za-z0-9:_-]*$ ]]; then
+            echo "after-build must be the name of one package.json script."
             exit 1
           fi
 
@@ -73,10 +91,23 @@ jobs:
         run: '"${PACKAGE_MANAGER}" run format:check'
 
       - name: Test (with coverage gates)
+        if: inputs.coverage
         run: '"${PACKAGE_MANAGER}" run test:coverage'
+
+      - name: Test (NO coverage gate, the project says coverage is false)
+        if: ${{ !inputs.coverage }}
+        run: |
+          echo "::warning title=No coverage gate::coverage: false. Coverage is NOT checked in this run."
+          "${PACKAGE_MANAGER}" run test:ci
 
       - name: Build
         run: '"${PACKAGE_MANAGER}" run build'
+
+      - name: Run the project's own check after the build
+        if: inputs.after-build != ''
+        env:
+          AFTER_BUILD: ${{ inputs.after-build }}
+        run: '"${PACKAGE_MANAGER}" run "${AFTER_BUILD}"'
 
       - name: Keep the build for later jobs
         if: inputs.keep-build

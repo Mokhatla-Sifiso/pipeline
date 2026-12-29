@@ -8,16 +8,16 @@ No licence is granted. All rights are reserved. The files are public so that pro
 
 | Workflow | What it does | Inputs |
 |---|---|---|
-| `quality.yml` | install, `typecheck`, `lint`, `format:check`, `test:coverage`, `build` | `package-manager`, `folder`, `node-version-file`, `keep-build` |
+| `quality.yml` | install, `typecheck`, `lint`, `format:check`, `test:coverage`, `build` | `package-manager`, `folder`, `node-version-file`, `keep-build`, `after-build`, `coverage` |
 | `change-form.yml` | form of the title, at most 400 changed lines | `node-version-file`, `lock-file` |
 | `secrets.yml` | looks for secrets in the commits of the change | none |
 | `code-scan.yml` | reads the code with fixed rules | none |
-| `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file` |
-| `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | the same |
-| `packages.yml` | known faults in the shipped packages and in container and other settings | the same |
+| `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file`, `keep-report`, `time-limit` |
+| `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | `package-manager`, `folder`, `node-version-file`, `time-limit` |
+| `packages.yml` | known faults in the shipped packages and in container and other settings | `package-manager`, `folder`, `node-version-file` |
 | `live-site.yml` | reads the live site after a deployment; reads only, sends nothing | `settings-file`, `node-version-file`, `status-context` |
 | `release.yml` | keeps the release pull request, on a push to `main` | none |
-| `database.yml` | tries the migrations on a fresh PostgreSQL 17 | as `quality.yml`, without `keep-build`; `without-lines` |
+| `database.yml` | tries the migrations on a fresh PostgreSQL 17 | `package-manager`, `folder`, `node-version-file`, `without-lines` |
 
 Call a fixed commit, never a branch or tag.
 The commit must be on `main` of this repository:
@@ -32,6 +32,16 @@ For the title to be read again after an edit, the `pull_request` types must incl
 `keep-build: true` and name it under `needs`. Tests, pages, limits and the test server stay in the
 project.
 
+`after-build` names one more script of `package.json`, run after the build. `coverage: false` says
+that the project has no coverage gate: `test:ci` runs in place of `test:coverage`, and the log says
+so. Only with a written exception that names the reason and an end date. `time-limit` is in
+minutes, 20 at most: unless named, 10 for page speed and 15 for the browser tests.
+
+`keep-report: true` keeps the folder `playwright-report` for seven days when a browser test fails.
+Its traces and screenshots can hold whatever the test sent or saw: cookies, headers, page text,
+typed values and the test's own code. In a public repository nothing is kept. Turn it on
+only where the tests use made-up data and no real sign-in.
+
 `live-site.yml` is called from `status` and `workflow_dispatch`. Its settings file, with made-up
 values, where `gateAction` and `earlyFont` may be `null`:
 
@@ -44,6 +54,9 @@ values, where `gateAction` and `earlyFont` may be `null`:
   "pages": [{ "path": "/", "gated": true }]
 }
 ```
+
+A page may carry `"words": ["..."]`, texts that must stand in its HTML as written. The file may
+name `"missingPath": "/no-such-page"`, an address that must answer 404. Both may be left out.
 
 The version address answers `{ "status": "ok", "commit": "<sha>" }`.
 
