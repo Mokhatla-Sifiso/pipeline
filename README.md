@@ -37,6 +37,11 @@ that the project has no coverage gate: `test:ci` runs in place of `test:coverage
 so. Only with a written exception that names the reason and an end date. `time-limit` is in
 minutes, 20 at most: unless named, 10 for page speed and 15 for the browser tests.
 
+Both fetch the system packages of the browsers in at most three attempts, each a fifth of
+`time-limit`. After a failed attempt GitHub's first package server is left for the others that its
+image lists. When the browsers cannot be installed, the message says so, and no browser test has run
+and no page was measured. A failed test is never repeated by these checks.
+
 `keep-report: true` keeps the folder `playwright-report` for seven days when a browser test fails.
 Its traces and screenshots can hold whatever the test sent or saw: cookies, headers, page text,
 typed values and the test's own code. In a public repository nothing is kept. Turn it on
