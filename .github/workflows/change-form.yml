@@ -1,0 +1,59 @@
+name: Change form
+
+on:
+  workflow_call:
+    inputs:
+      node-version-file:
+        type: string
+        default: ".nvmrc"
+      lock-file:
+        type: string
+        default: "package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  shape:
+    name: Title and size
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse to run without the commit of the shared scripts
+        env:
+          SHARED_REPOSITORY: ${{ job.workflow_repository }}
+          SHARED_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "${SHARED_REPOSITORY}" ] || ! [[ "${SHARED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "GitHub names no commit for the shared scripts. Nothing is guessed."
+            exit 1
+          fi
+
+      - name: Check out the change
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: code
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check out the shared scripts at the commit of this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: code/${{ inputs.node-version-file }}
+          package-manager-cache: false
+
+      - name: Check the title and the size
+        working-directory: code
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          LOCK_FILE: ${{ inputs.lock-file }}
+        run: node "${GITHUB_WORKSPACE}/shared/scripts/pull-request-shape.mjs"
