@@ -28,6 +28,8 @@ jobs:
         shell: bash
     env:
       IMAGE: "ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36" # 0.77.0
+      # Names are shown only when this says true. Missing or anything else hides them.
+      REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
     steps:
       - name: Refuse a package manager that is not known
         env:
@@ -103,6 +105,10 @@ jobs:
       - name: Prove that known faults are found, then scan
         if: inputs.package-manager == 'npm'
         run: |
+          # In a public repository no tool's own messages are shown: they can name a weakness.
+          if [ "${REPOSITORY_PRIVATE}" != "true" ]; then exec 2> /dev/null; fi
+          verdict=""
+          trap 'code=$?; if [ "${code}" -ne 0 ] && [ -z "${verdict}" ]; then echo "The check did not finish: exit code ${code}. No result was reached: this is neither a weakness that was found nor a pass."; fi' EXIT
           work="${RUNNER_TEMP}/package-scan"
           mkdir -p "${work}/proof" "${work}/settings"
           printf '%s\n' '{"name":"proof","version":"1.0.0","dependencies":{"minimist":"0.0.8"},"devDependencies":{"lodash":"4.17.4"}}' \
@@ -126,7 +132,7 @@ jobs:
               --skip-version-check --config "" --ignorefile "" --format json /src \
               > "${report}" 2> "${work}/messages.txt" || code=$?
             if [ "${code}" -ne 0 ] || ! jq -es 'length == 1 and .[0].SchemaVersion == 2' "${report}" > /dev/null 2>&1; then
-              sed 's/::/??/g; s/##\[/??/g' "${work}/messages.txt"
+              sed 's/::/??/g; s/##\[/??/g' "${work}/messages.txt" >&2
               echo "${label}: the tool gave no complete report and answered ${code}."
               exit 1
             fi
@@ -159,13 +165,25 @@ jobs:
 
           scan_packages "The shipped packages" "${RUNNER_TEMP}/shipped" "${work}/packages.json"
           scan "The settings" "${GITHUB_WORKSPACE}/code" "${work}/repository.json" --scanners misconfig
-          jq -r '.Results[]? | (.Target | @json) as $file
-            | (.Vulnerabilities[]? | "Found: \(.Severity) \(.PkgName | @json) \(.InstalledVersion | @json) \(.VulnerabilityID | @json), fixed in \(.FixedVersion // "no version" | @json)"),
-              (.Misconfigurations[]? | select(.Status == "FAIL") | "Found: \(.Severity) \(.ID | @json) in \($file)")' \
-            "${work}/packages.json" "${work}/repository.json"
+          counts() {
+            jq -rs --arg reader "$1" '[.[].Results[]? | .Vulnerabilities[]?, (.Misconfigurations[]? | select(.Status == "FAIL")) | .Severity]
+              | "\($reader). Critical: \(map(select(. == "CRITICAL")) | length). High: \(map(select(. == "HIGH")) | length)."' "${@:2}"
+          }
+          counts "The scanner on packages" "${work}/packages.json"
+          counts "The scanner on settings" "${work}/repository.json"
+          if [ "${REPOSITORY_PRIVATE}" = "true" ]; then
+            jq -r '.Results[]? | (.Target | @json) as $file
+              | (.Vulnerabilities[]? | "Found: \(.Severity) \(.PkgName | @json) \(.InstalledVersion | @json) \(.VulnerabilityID | @json), fixed in \(.FixedVersion // "no version" | @json)"),
+                (.Misconfigurations[]? | select(.Status == "FAIL") | "Found: \(.Severity) \(.ID | @json) in \($file)")' \
+              "${work}/packages.json" "${work}/repository.json"
+          fi
           if ! jq -es '[.[].Results[]? | .Vulnerabilities[]?, (.Misconfigurations[]? | select(.Status == "FAIL"))] == []' \
             "${work}/packages.json" "${work}/repository.json" > /dev/null; then
+            verdict=found
             echo "A high or critical fault was found."
+            if [ "${REPOSITORY_PRIVATE}" != "true" ]; then
+              echo "Names are not shown in a public repository. To see them, run this check on your own machine, at this commit, as the README of the shared checks describes. Do not write a name in a pull request, a commit, a branch name or an issue before it is repaired."
+            fi
             exit 1
           fi
           echo "Nothing high or critical found."
@@ -177,6 +195,10 @@ jobs:
         env:
           FOLDER: ${{ inputs.folder }}
         run: |
+          # In a public repository no tool's own messages are shown: they can name a weakness.
+          if [ "${REPOSITORY_PRIVATE}" != "true" ]; then exec 2> /dev/null; fi
+          verdict=""
+          trap 'code=$?; if [ "${code}" -ne 0 ] && [ -z "${verdict}" ]; then echo "The check did not finish: exit code ${code}. No result was reached: this is neither a weakness that was found nor a pass."; fi' EXIT
           work="${RUNNER_TEMP}/package-scan"
           mkdir -p "${work}/proof" "${work}/settings"
           printf '%s\n' "lockfileVersion: '9.0'" 'importers:' '  .:' \
@@ -204,7 +226,7 @@ jobs:
               --skip-version-check --config "" --ignorefile "" --format json /src \
               > "${report}" 2> "${work}/messages.txt" || code=$?
             if [ "${code}" -ne 0 ] || ! jq -es 'length == 1 and .[0].SchemaVersion == 2' "${report}" > /dev/null 2>&1; then
-              sed 's/::/??/g; s/##\[/??/g' "${work}/messages.txt"
+              sed 's/::/??/g; s/##\[/??/g' "${work}/messages.txt" >&2
               echo "${label}: the tool gave no complete report and answered ${code}."
               exit 1
             fi
@@ -267,13 +289,25 @@ jobs:
           fi
           scan_lock "The packages" "${GITHUB_WORKSPACE}/code/${FOLDER}/pnpm-lock.yaml" project-part
           scan "The settings" "${GITHUB_WORKSPACE}/code" "${work}/repository.json" --scanners misconfig
-          jq -r '.Results[]? | (.Target | @json) as $file
-            | (.Vulnerabilities[]? | "Found: \(.Severity) \(.PkgName | @json) \(.InstalledVersion | @json) \(.VulnerabilityID | @json), fixed in \(.FixedVersion // "no version" | @json)"),
-              (.Misconfigurations[]? | select(.Status == "FAIL") | "Found: \(.Severity) \(.ID | @json) in \($file)")' \
-            "${work}"/project-part-*.json "${work}/repository.json"
+          counts() {
+            jq -rs --arg reader "$1" '[.[].Results[]? | .Vulnerabilities[]?, (.Misconfigurations[]? | select(.Status == "FAIL")) | .Severity]
+              | "\($reader). Critical: \(map(select(. == "CRITICAL")) | length). High: \(map(select(. == "HIGH")) | length)."' "${@:2}"
+          }
+          counts "The scanner on packages" "${work}"/project-part-*.json
+          counts "The scanner on settings" "${work}/repository.json"
+          if [ "${REPOSITORY_PRIVATE}" = "true" ]; then
+            jq -r '.Results[]? | (.Target | @json) as $file
+              | (.Vulnerabilities[]? | "Found: \(.Severity) \(.PkgName | @json) \(.InstalledVersion | @json) \(.VulnerabilityID | @json), fixed in \(.FixedVersion // "no version" | @json)"),
+                (.Misconfigurations[]? | select(.Status == "FAIL") | "Found: \(.Severity) \(.ID | @json) in \($file)")' \
+              "${work}"/project-part-*.json "${work}/repository.json"
+          fi
           if ! jq -es '[.[].Results[]? | .Vulnerabilities[]?, (.Misconfigurations[]? | select(.Status == "FAIL"))] == []' \
             "${work}"/project-part-*.json "${work}/repository.json" > /dev/null; then
+            verdict=found
             echo "A high or critical fault was found."
+            if [ "${REPOSITORY_PRIVATE}" != "true" ]; then
+              echo "Names are not shown in a public repository. To see them, run this check on your own machine, at this commit, as the README of the shared checks describes. Do not write a name in a pull request, a commit, a branch name or an issue before it is repaired."
+            fi
             exit 1
           fi
           echo "Nothing high or critical found."
