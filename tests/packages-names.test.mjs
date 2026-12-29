@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -224,4 +224,16 @@ test("the scanner, pnpm, public: another tool that breaks is no finding and no p
   assert.equal(UNFINISHED.exec(output)?.[1], "9");
   assert.doesNotMatch(output, PLANTED);
   assert.doesNotMatch(output, /A high or critical fault was found/);
+});
+
+test("private or public comes from GitHub alone, in every workflow that asks", () => {
+  const folder = ".github/workflows";
+  const asks = (line) => /REPOSITORY_PRIVATE["']?\s*[:=]|repository\.private/.test(line);
+  const found = readdirSync(folder).sort().flatMap((file) =>
+    readFileSync(path.join(folder, file), "utf8").split("\n").filter(asks).map((line) => `${file}: ${line.trim()}`),
+  );
+  assert.deepEqual(found, [
+    "browser.yml: if: ${{ failure() && inputs.keep-report && github.event.repository.private }}",
+    "packages.yml: REPOSITORY_PRIVATE: ${{ github.event.repository.private }}",
+  ]);
 });
