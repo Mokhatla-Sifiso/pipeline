@@ -12,6 +12,8 @@ No licence is granted. All rights are reserved. The files are public so that pro
 | `change-form.yml` | form of the title, at most 400 changed lines | `node-version-file`, `lock-file` |
 | `secrets.yml` | looks for secrets in the commits of the change | none |
 | `code-scan.yml` | reads the code with fixed rules | none |
+| `browser.yml` | the project's `e2e` command on the kept build | `package-manager`, `folder`, `node-version-file` |
+| `page-speed.yml` | the project's `lighthouse` command; keeps `lighthouse-reports` | the same |
 
 Call a fixed commit, never a branch or tag.
 The commit must be on `main` of this repository:
@@ -21,6 +23,10 @@ The commit must be on `main` of this repository:
 one exact version, never a range.
 For the title to be read again after an edit, the `pull_request` types must include `edited`.
 `secrets.yml` answers pull requests and pushes only.
+
+`browser.yml` and `page-speed.yml` take the build of `quality.yml` in the same run: give that job
+`keep-build: true` and name it under `needs`. Tests, pages, limits and the test server stay in the
+project.
 
 ```yaml
 on: pull_request
