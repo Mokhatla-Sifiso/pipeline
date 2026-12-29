@@ -16,7 +16,19 @@ const KNOWN = { name: "minimist", version: "0.0.8", severity: "critical" };
 const BLOCKING = ["high", "critical"];
 const ROOM = process.env.RUNNER_TEMP || tmpdir();
 
-const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+// On GitHub names are shown only when GitHub itself says that the repository is private.
+const SHOWN = !process.env.GITHUB_ACTIONS || process.env.REPOSITORY_PRIVATE === "true";
+const HIDDEN =
+  "Names are not shown in a public repository. To see them, run this check on your own machine, at this commit, as the README of the shared checks describes. Do not write a name in a pull request, a commit, a branch name or an issue before it is repaired.";
+const detail = (text) => (SHOWN ? `: ${text}` : ".");
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`${path.basename(file)} cannot be read${detail(error.message)}`);
+  }
+}
 const printable = (text) => String(text).replace(/\p{Cc}|::|##\[/gu, "?");
 const printableLines = (text) =>
   String(text)
@@ -48,11 +60,11 @@ function audit(folder) {
   try {
     report = JSON.parse(stdout);
   } catch {
-    throw new Error(`npm audit gave no report (exit ${status}): ${stdout}${stderr}`);
+    throw new Error(`npm audit gave no report (exit ${status})${detail(stdout + stderr)}`);
   }
   const counts = report?.metadata?.vulnerabilities;
   if (report.error || !BLOCKING.every((severity) => Number.isInteger(counts?.[severity]))) {
-    throw new Error(`npm audit gave no complete report (exit ${status}): ${stdout}${stderr}`);
+    throw new Error(`npm audit gave no complete report (exit ${status})${detail(stdout + stderr)}`);
   }
   return { status, counts, found: Object.values(report.vulnerabilities ?? {}) };
 }
@@ -126,10 +138,15 @@ function shippedList() {
   const lock = readJson("package-lock.json");
   const folder = folderWith(project, lock);
   const { status, stdout, stderr } = npm(folder, CUT_DOWN);
-  if (status !== 0) throw new Error(`npm could not cut the lock file down: ${stdout}${stderr}`);
+  if (status !== 0) {
+    throw new Error(`npm could not cut the lock file down (exit ${status})${detail(stdout + stderr)}`);
+  }
   const kept = readJson(path.join(folder, "package-lock.json")).packages;
   const problems = cutDownProblems(project, lock.packages, kept);
-  if (problems.length > 0) throw new Error(problems.join("\n"));
+  if (problems.length > 0) {
+    const count = `The cut-down list does not agree with the project in ${problems.length} places`;
+    throw new Error(`${count}${detail(problems.join("\n"))}`);
+  }
   console.log(`Shipped packages: ${Object.keys(kept).filter((key) => key !== "").length}.`);
   return folder;
 }
@@ -148,10 +165,10 @@ try {
   if (wanted) keep(folder, wanted);
   askKnownQuestion();
   const { status, counts, found } = audit(folder);
-  console.log(`Critical: ${counts.critical}. High: ${counts.high}.`);
-  found.filter(({ severity }) => BLOCKING.includes(severity)).forEach(report);
+  console.log(`npm's audit. Critical: ${counts.critical}. High: ${counts.high}.`);
+  if (SHOWN) found.filter(({ severity }) => BLOCKING.includes(severity)).forEach(report);
   if (status !== 0 || BLOCKING.some((severity) => counts[severity] !== 0)) {
-    throw new Error("The shipped packages did not pass the audit.");
+    throw new Error(`The shipped packages did not pass the audit.${SHOWN ? "" : `\n${HIDDEN}`}`);
   }
 } catch (error) {
   console.error(printableLines(error.message));

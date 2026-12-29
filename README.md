@@ -77,6 +77,42 @@ include `prisma`, `postgres` and `@electric-sql/pglite`.
 `packages.yml` reads npm's lock file, or pnpm's of version 9. With pnpm every high or critical fault
 fails, in development packages too.
 
+In a public repository its log gives only the numbers of critical and high faults for each reader:
+npm's audit, the scanner on packages and the scanner on settings. To see the names, run the same
+check on your own machine, at the same commit. `PIPELINE` is a copy of this repository at the commit
+that the project calls, and `IMAGE` is the line of that name in its `packages.yml`. In the project's
+folder, in bash, with Docker:
+
+```bash
+work="$(mktemp -d)"
+docker run --rm --volume "$work/cache:/cache" "$IMAGE" \
+  image --download-db-only --cache-dir /cache --disable-telemetry --skip-version-check
+scan() {
+  docker run --rm --network none --volume "$1:/src:ro" --volume "$work/cache:/cache" "$IMAGE" \
+    fs --cache-dir /cache "${@:2}" --severity HIGH,CRITICAL --skip-db-update \
+    --skip-java-db-update --skip-check-update --offline-scan --disable-telemetry \
+    --skip-version-check --config "" --ignorefile "" /src
+}
+
+# npm: the audit, then the scanner on the shipped packages
+node "$PIPELINE/scripts/production-audit.mjs" --keep "$work/shipped"
+scan "$work/shipped" --scanners vuln --include-dev-deps
+
+# pnpm, with yq: the scanner on each document of the lock file
+for ((at = 0; at < $(yq eval-all '[.] | length' pnpm-lock.yaml); at++)); do
+  mkdir -p "$work/$at"
+  yq "select(document_index == $at) | del(.importers[].configDependencies, .importers[].packageManagerDependencies)" \
+    pnpm-lock.yaml > "$work/$at/pnpm-lock.yaml"
+  scan "$work/$at" --scanners vuln --include-dev-deps
+done
+
+# both: the scanner on the settings of the whole repository
+scan "$(git rev-parse --show-toplevel)" --scanners misconfig
+```
+
+Maintainers also see the names in the repository's Dependabot alerts, where those are switched on. Do
+not write a name in a pull request, a commit, a branch name or an issue before it is repaired.
+
 ```yaml
 on: pull_request
 permissions:
